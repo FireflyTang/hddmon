@@ -1,0 +1,17 @@
+[Unit]
+Description=hddmon - disk temperature & health (SMART/ZFS) monitor
+Documentation=https://github.com/FireflyTang/hddmon
+After=network.target zfs.target
+Wants=network.target
+
+[Service]
+Type=simple
+# 需要 root：读取 SMART（smartctl）与 zpool 状态
+User=root
+WorkingDirectory=__INSTALL_DIR__
+ExecStart=/usr/bin/python3 __INSTALL_DIR__/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

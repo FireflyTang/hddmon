@@ -1,0 +1,21 @@
+{
+  "_comment": "复制为 config.json 即可；也可以不复制，首次运行会自动生成并自动发现本机机械盘。所有项都能在网页 ⚙ 设置里改。",
+
+  "host": "0.0.0.0",
+  "port": 8765,
+
+  "poll_interval": 5,
+
+  "warn_c": 50,
+  "crit_c": 55,
+
+  "sound_enabled": true,
+  "health_alarm": true,
+  "alarm_interval_s": 10,
+  "alarm_beeps": 3,
+
+  "boot_selftest": true,
+  "scrub_reminder_days": 35,
+
+  "disks": []
+}

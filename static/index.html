@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>硬盘监控</title>
+<script>/*__INITIAL__*/</script>
+<style>
+  :root{
+    --bg:#0d111c; --card:#161c2b; --border:#232c40; --text:#e8edf7; --muted:#7c88a1;
+    --ok:#2fbf71; --warn:#eab308; --crit:#ff4d5e; --gray:#5a6377;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;overflow:hidden}
+  body{background:var(--bg);color:var(--text);font-family:"Noto Sans CJK SC","Source Han Sans",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;display:flex;flex-direction:column;height:100vh}
+  /* 顶栏 */
+  header{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:6px 16px;border-bottom:1px solid var(--border)}
+  header .title{font-size:20px;font-weight:700;letter-spacing:1px}
+  header .right{display:flex;align-items:center;gap:12px}
+  .fresh{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px}
+  .title .clock{font-size:17px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;margin-left:10px}
+  .cht-tip{position:absolute;pointer-events:none;background:#0d111c;border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:11px;display:none;z-index:5;white-space:nowrap;line-height:1.5}
+  .cht-tip b{color:var(--text)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+  .dot.stale{background:var(--crit);animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.3}}
+  .tbtn{background:none;border:1px solid var(--border);color:var(--muted);font-size:16px;height:46px;padding:0 18px;border-radius:10px;cursor:pointer}
+  .tbtn:hover,.tbtn:active{color:var(--text);border-color:var(--muted)}
+  /* 掉线/降级横幅 */
+  .banner{flex:0 0 auto;display:none;background:var(--crit);color:#fff;font-weight:700;font-size:16px;padding:8px 16px;text-align:center;animation:blink 1.2s infinite}
+  .banner.show{display:block}
+  /* 主区 */
+  main{flex:1 1 auto;overflow:auto;padding:8px 12px;display:flex;flex-flow:row wrap;gap:8px;align-content:flex-start}
+  .group{border:1px solid var(--border);border-radius:12px;padding:6px 10px 8px;flex:0 1 auto}
+  .group.deg{border-color:var(--crit);background:#2a1116}
+  .ghead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px;font-size:14px}
+  .ghead .pname{font-weight:700;font-size:15px}
+  .ghead .use{color:var(--muted)}
+  .ghead .scrub{color:var(--muted);font-size:12px}
+  .ghead .scrub.over{color:var(--warn)}
+  .ghead .sbtn{margin-left:auto}
+  .cards{display:flex;flex-wrap:wrap;gap:8px}
+  .card{width:236px;flex:none;background:var(--card);border:2px solid var(--border);border-radius:12px;
+    padding:9px 13px;transition:border-color .3s,background .3s;display:flex;flex-direction:column;min-height:150px}
+  .ghead{max-width:100%}
+  .card .cname{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums}
+  .card .temp{font-size:54px;font-weight:800;line-height:1;margin:1px 0 3px;font-variant-numeric:tabular-nums}
+  .card .temp .u{font-size:20px;font-weight:600;color:var(--muted)}
+  .card .hl{font-size:13px;display:flex;align-items:flex-start;gap:5px;margin-top:2px}
+  .card .sub{font-size:11px;color:var(--muted);margin-top:2px;min-height:16px}
+  .card .rate{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:auto;padding-top:3px}
+  /* 状态色（整块 + 文字，带图标文字=非纯色编码） */
+  .card.ok .temp{color:var(--ok)} .card.ok .hl{color:var(--ok)}
+  .card.warn{border-color:var(--warn);background:#1e1c12}
+  .card.warn .temp{color:var(--warn)} .card.warn .hl{color:var(--warn)}
+  .card.crit{border-color:var(--crit);background:#2a1116;animation:pulse 1.1s infinite}
+  .card.crit .temp{color:var(--crit)} .card.crit .hl{color:var(--crit)}
+  .card.gray{opacity:.75} .card.gray .temp{color:var(--gray)} .card.gray .hl{color:var(--gray)}
+  @keyframes pulse{50%{box-shadow:0 0 18px 2px rgba(255,77,94,.5)}}
+  .card .chead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+  .card .cbtns{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+  .minibtn{font-size:14px;border:1px solid var(--border);background:var(--bg);color:var(--muted);border-radius:8px;padding:8px 14px;cursor:pointer}
+  .minibtn:hover,.minibtn:active{color:var(--text);border-color:var(--muted)}
+  /* 弹层 */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;align-items:center;justify-content:center;z-index:20}
+  .overlay.open{display:flex}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:14px;width:720px;max-width:94vw;max-height:90vh;overflow-y:auto;padding:20px}
+  .panel h2{font-size:19px;margin-bottom:14px}
+  .panel h3{font-size:15px;margin:14px 0 6px;color:var(--text)}
+  .panel .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+  .panel label{color:var(--muted);font-size:14px}
+  .panel input[type=text],.panel input[type=number]{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px 12px;font-size:15px}
+  .panel input[type=number]{width:90px}.panel input[type=text]{width:190px}
+  .panel input[type=checkbox]{width:24px;height:24px;cursor:pointer}
+  .panel .row{min-height:46px}
+  .panel .disk-row{display:flex;align-items:center;gap:10px;margin-bottom:4px;font-size:13px;padding:8px 6px;border-radius:8px;cursor:pointer}
+  .panel .disk-row:hover{background:var(--bg)}
+  .panel .disk-row .id{color:var(--muted);font-size:12px;flex:1;font-variant-numeric:tabular-nums}
+  .panel .disk-row b{color:var(--text)}
+  .actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+  .btn{border:none;border-radius:9px;padding:12px 22px;font-size:15px;cursor:pointer;min-height:44px}
+  .btn.primary{background:var(--ok);color:#04231a;font-weight:700}
+  .btn.ghost{background:none;border:1px solid var(--border);color:var(--muted)}
+  .btn.ghost:hover{color:var(--text)}
+  .help dl{font-size:13.5px;line-height:1.7}
+  .help dt{font-weight:700;margin-top:12px;color:var(--text)}
+  .help dd{color:var(--muted);margin-left:0}
+  .help .k{color:var(--warn)} .help .r{color:var(--crit)} .help .g{color:var(--ok)}
+  .help li{margin-left:18px;color:var(--muted)}
+  .help .attrtbl{width:100%;font-size:12.5px;border-collapse:collapse;margin-top:4px}
+  .help .attrtbl th{color:var(--muted);text-align:right;font-weight:600;padding:4px 8px;border-bottom:1px solid var(--border)}
+  .help .attrtbl th:first-child{text-align:left}
+  .help .attrtbl td{padding:3px 8px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums;text-align:right}
+  .help .attrtbl td:first-child{text-align:left;color:var(--text)}
+  .help .attrtbl tr.r td{color:var(--crit)}
+  .tabs{display:flex;gap:8px;margin-bottom:10px}
+  .tab{padding:10px 18px;border:1px solid var(--border);border-radius:8px;cursor:pointer;color:var(--muted);font-size:14px}
+  .tab.active{color:var(--text);border-color:var(--muted);background:var(--bg)}
+  .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;margin-top:8px}
+  .legend span{display:flex;align-items:center;gap:5px;color:var(--muted)}
+  .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+  .sound-lock{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:var(--warn);color:#1e1c12;font-size:13px;font-weight:700;padding:7px 14px;border-radius:18px;cursor:pointer;display:none;z-index:30}
+  .sound-lock.show{display:block}
+</style>
+</head>
+<body>
+  <header>
+    <div class="title">硬盘监控 <span class="clock" id="clock">--:--:--</span></div>
+    <div class="right">
+      <span class="fresh"><span class="dot" id="dot"></span><span id="fresh">最后更新 --:--:--</span></span>
+      <button class="tbtn" id="btnHelp">说明</button>
+      <button class="tbtn" id="btnTrend">趋势</button>
+      <button class="tbtn" id="btnFull">⤢ 全屏</button>
+      <button class="tbtn" id="btnSet">⚙</button>
+    </div>
+  </header>
+  <div class="banner" id="banner"></div>
+  <main id="main"></main>
+
+  <!-- 设置 -->
+  <div class="overlay" id="ovSet"><div class="panel">
+    <h2>设置</h2>
+    <h3>监控哪些盘（勾选要显示的盘）</h3>
+    <div id="diskList"></div>
+    <h3>阈值与刷新</h3>
+    <div class="row"><label>刷新间隔（秒）</label><input type="number" id="pollI" min="1" max="60"></div>
+    <div class="row"><label>温度偏热阈值（黄，≥℃）</label><input type="number" id="warnC" min="20" max="90"></div>
+    <div class="row"><label>温度超温阈值（红+声，≥℃）</label><input type="number" id="critC" min="20" max="90"></div>
+    <div class="row"><label>距上次 scrub 超几天提示</label><input type="number" id="scrubDays" min="7" max="365"></div>
+    <h3>告警声</h3>
+    <div class="row"><label>温度超温发声</label><input type="checkbox" id="soundEn"></div>
+    <div class="row"><label>健康 crit 发声</label><input type="checkbox" id="healthAl"></div>
+    <div class="row"><label>重复间隔（秒，只要还有 crit 就每隔这么久响）</label><input type="number" id="alarmI" min="2" max="120"></div>
+    <div class="row"><label>每轮响几声</label><input type="number" id="alarmB" min="1" max="10"></div>
+    <div class="actions">
+      <button class="btn ghost" id="testSound">测试声音</button>
+      <button class="btn ghost" id="setCancel">关闭</button>
+      <button class="btn primary" id="setSave">保存</button>
+    </div>
+  </div></div>
+
+  <!-- 说明 -->
+  <div class="overlay" id="ovHelp"><div class="panel help">
+    <h2>监控与告警说明</h2>
+    <div id="helpBody"></div>
+    <div class="actions"><button class="btn ghost" id="helpClose">关闭</button></div>
+  </div></div>
+
+  <!-- 趋势 -->
+  <div class="overlay" id="ovTrend"><div class="panel" style="width:860px">
+    <h2>趋势</h2>
+    <div class="tabs"><div class="tab active" data-t="temp">温度（48h）</div><div class="tab" data-t="health">健康（坏扇区/重映射）</div></div>
+    <div id="chartWrap"></div>
+    <div class="legend" id="chartLegend"></div>
+    <div class="actions"><button class="btn ghost" id="trendClose">关闭</button></div>
+  </div></div>
+
+  <!-- 磁盘详情 -->
+  <div class="overlay" id="ovInfo"><div class="panel" style="width:560px">
+    <h2 id="infoTitle">磁盘详情</h2>
+    <div id="infoBody" class="help"></div>
+    <div class="actions"><button class="btn ghost" id="infoClose">关闭</button></div>
+  </div></div>
+
+  <div class="sound-lock" id="soundLock">🔔 点击一次以启用告警声</div>
+
+<script>
+"use strict";
+let config=null, data=null, lastGood=0, alarmWant=false;
+const CHART_COLORS=["#3987e5","#008300","#d55181","#c98500","#199e70","#d95926","#9085e9","#e66767"];
+
+/* ---------- 音频 ---------- */
+let actx=null,nextBeep=0;
+function ensureAudio(){if(!actx){try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(e){return null}}if(actx.state==="suspended")actx.resume();return actx}
+function beep(n){const c=ensureAudio();if(!c||c.state!=="running"){document.getElementById("soundLock").classList.add("show");return}
+  document.getElementById("soundLock").classList.remove("show");let t=c.currentTime;
+  for(let i=0;i<n;i++){const o=c.createOscillator(),g=c.createGain();o.type="square";o.frequency.value=880;
+    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.4,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.28);
+    o.connect(g).connect(c.destination);o.start(t);o.stop(t+.3);t+=.4}}
+document.getElementById("soundLock").onclick=()=>{ensureAudio();document.getElementById("soundLock").classList.remove("show")};
+document.body.addEventListener("click",ensureAudio,{once:true});
+
+/* ---------- 状态计算 ---------- */
+function tempState(t){if(t==null)return"gray";if(t>=config.crit_c)return"crit";if(t>=config.warn_c)return"warn";return"ok"}
+const RANK={crit:3,warn:2,ok:1,gray:0,unknown:0};
+function worst(a,b){return RANK[a]>=RANK[b]?a:b}
+function healthColor(s){return s==="crit"||s==="dropped"?"crit":s==="warn"?"warn":s==="ok"?"ok":"gray"}
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+// 读、写各自带单位，不共用
+function fmtRate(r){return r?`读 ${r.r} MB/s · 写 ${r.w} MB/s`:""}
+
+/* ---------- 卡片小工具（拆出来便于维护） ---------- */
+// 卡片整体状态色：dropped→红、缺失/不在场→灰，否则取温度与健康的较严重者
+function cardStateOf(disk){
+  if(disk.health_state==="dropped")return"crit";
+  if(disk.health_state==="removed"||!disk.present)return"gray";
+  return worst(tempState(disk.temp_c),healthColor(disk.health_state));
+}
+// 健康行的图标 + 文案
+function healthLine(disk){
+  switch(disk.health_state){
+    case"dropped":return{icon:"⚠",text:"掉线"};
+    case"removed":return{icon:"—",text:"已移除"};
+    case"crit":return{icon:"⚠",text:"警告："+disk.health_reason};
+    case"warn":return{icon:"!",text:"注意："+disk.health_reason};
+    case"ok":return{icon:"✓",text:"健康"};
+    default:return{icon:"—",text:"无数据"};
+  }
+}
+// 副行：ok 时淡色标稳定重映射；crit/掉线时标坏扇区
+function cardSubText(disk,a){
+  if(disk.health_state==="ok"&&a.realloc>0)return`重映射 ${a.realloc}（稳定）`;
+  if(disk.health_state==="crit"||disk.health_state==="dropped")
+    return(a.pending>0?`待映射 ${a.pending} `:"")+(a.offline>0?`脱机不可读 ${a.offline}`:"");
+  return"";
+}
+// 卡片操作按钮
+function cardButtons(disk){
+  const id=esc(disk.id);let btns="";
+  if(disk.health_state==="dropped"||disk.health_state==="removed")
+    btns=`<button class="minibtn" onclick="removeDisk('${id}')">换盘移除</button><button class="minibtn" onclick="ack('${id}')">静音</button>`;
+  else if(disk.health_state==="crit"||disk.health_state==="warn")
+    btns=`<button class="minibtn" onclick="ack('${id}')">${disk.muted?"已静音":"确认"}</button>`;
+  if(disk.dev)btns+=`<button class="minibtn" onclick="openInfo('${id}')">详情</button>`;
+  return btns;
+}
+function cnDur(s){if(!s)return"";let days=0,rest=String(s).trim();
+  const m=rest.match(/(\d+)\s*days?\s*(.*)/);if(m){days=+m[1];rest=m[2]}
+  const t=rest.match(/(\d+):(\d+):(\d+)/);let h=0,mi=0;if(t){h=+t[1];mi=+t[2]}
+  let o="";if(days)o+=days+"天";if(h||days)o+=h+"小时";o+=mi+"分";return o}
+
+/* ---------- 渲染 ---------- */
+function render(d){
+  data=d;const main=document.getElementById("main");
+  // 分组：按 in_pool；未入池单列
+  const poolByName={};(d.pools||[]).forEach(p=>poolByName[p.name]=p);
+  const groups={};const order=[];
+  for(const disk of d.disks){
+    const key=disk.in_pool||"__none__";
+    if(!groups[key]){groups[key]=[];order.push(key)}
+    groups[key].push(disk);
+  }
+  let html="";let anyDrop=[],anyDeg=[];
+  for(const key of order){
+    const isPool=key!=="__none__";const p=poolByName[key];
+    const deg=p&&p.degraded;if(deg)anyDeg.push(key);
+    html+=`<div class="group${deg?' deg':''}">`;
+    // 组头
+    if(isPool){
+      const sc=p.scrub||{};let scT;
+      if(sc.in_progress)scT=`scrub 进行中 ${sc.percent!=null?sc.percent+"%":""}${sc.togo?" · 剩"+cnDur(sc.togo):""}`;
+      else if(sc.days_since!=null)scT=`上次 scrub 距今 ${sc.days_since} 天`;
+      else scT="从未 scrub";
+      html+=`<div class="ghead"><span class="pname">▸ 池 ${esc(p.name)}</span>`+
+        `<span class="use">${esc(p.alloc||"?")}/${esc(p.size||"?")} (${esc(p.cap||"")})</span>`+
+        `<span class="scrub${p.scrub_overdue?' over':''}">${esc(scT)}${p.scrub_overdue?" · 建议运行":""}</span>`+
+        `<button class="tbtn sbtn" onclick="scrub('${esc(p.name)}','${sc.in_progress?'stop':'start'}')">${sc.in_progress?"停止 scrub":"运行 scrub"}</button></div>`;
+    }else{
+      html+=`<div class="ghead"><span class="pname">▸ 未入池</span></div>`;
+    }
+    html+=`<div class="cards">`;
+    for(const disk of groups[key]){
+      const cardState=cardStateOf(disk);
+      if(disk.health_state==="dropped")anyDrop.push(disk.dev||disk.id);
+      const a=disk.attrs||{};
+      const {icon:hlIcon,text:hlText}=healthLine(disk);
+      const tempTxt=(disk.temp_c==null)?"—":Math.round(disk.temp_c);
+      const subTxt=cardSubText(disk,a);
+      const title=disk.dev?esc(disk.dev):esc(disk.name||"未检测到");
+      // 卡片头：标题在左、操作按钮在右（flex 排布，杜绝遮挡）
+      html+=`<div class="card ${cardState}">`+
+        `<div class="chead"><span class="cname">${title}</span><span class="cbtns">${cardButtons(disk)}</span></div>`+
+        `<div class="temp">${tempTxt}<span class="u">℃</span></div>`+
+        `<div class="hl">${hlIcon} ${esc(hlText)}${disk.muted&&disk.health_state!=="dropped"?" (静音)":""}</div>`+
+        `<div class="sub">${esc(subTxt||"")}</div>`+
+        `<div class="rate">${[disk.size,fmtRate(disk.rw_rate)].filter(Boolean).map(esc).join(" · ")}</div>`+
+        `</div>`;
+    }
+    html+=`</div></div>`;
+  }
+  main.innerHTML=html;
+  // 横幅
+  const banner=document.getElementById("banner");
+  const msgs=[];
+  anyDrop.forEach(n=>msgs.push("盘 "+n+" 掉线"));
+  anyDeg.forEach(n=>msgs.push("池 "+n+" 降级"));
+  if(msgs.length){banner.textContent="⚠ "+msgs.join("　/　");banner.classList.add("show")}
+  else banner.classList.remove("show");
+  // 告警判定
+  evalAlarm(d,anyDeg.length>0);
+}
+
+/* ---------- 告警循环 ---------- */
+function evalAlarm(d,poolDeg){
+  let tempCrit=false,healthCrit=false;
+  for(const disk of d.disks){
+    if(disk.present&&disk.temp_c!=null&&disk.temp_c>=config.crit_c)tempCrit=true;
+    if(!disk.muted&&(disk.health_state==="crit"||disk.health_state==="dropped"))healthCrit=true;
+  }
+  alarmWant=(config.sound_enabled&&tempCrit)||(config.health_alarm&&(healthCrit||poolDeg));
+}
+// 告警循环：只要还有活跃 crit，就每隔 alarm_interval_s 响一轮
+setInterval(()=>{
+  if(!config)return;
+  if(alarmWant){
+    const now=Date.now();
+    if(now>=nextBeep){beep(config.alarm_beeps||3);nextBeep=now+(config.alarm_interval_s||10)*1000}
+  }else nextBeep=0;
+},1000);
+
+/* ---------- 轮询 / 新鲜度 ---------- */
+async function poll(){
+  try{const r=await fetch("/api/temps",{cache:"no-store"});const d=await r.json();lastGood=Date.now();render(d)}catch(e){}
+  updateFresh();
+}
+function updateFresh(){
+  const dot=document.getElementById("dot");const stale=lastGood&&(Date.now()-lastGood>(config.poll_interval*3000));
+  dot.classList.toggle("stale",!!stale);
+  if(lastGood){const dt=new Date(lastGood),p=n=>String(n).padStart(2,"0");
+    document.getElementById("fresh").textContent=`最后更新 ${p(dt.getHours())}:${p(dt.getMinutes())}:${p(dt.getSeconds())}`}
+}
+setInterval(updateFresh,1000);
+function tickClock(){const d=new Date(),p=n=>String(n).padStart(2,"0");document.getElementById("clock").textContent=`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`}
+tickClock();setInterval(tickClock,1000);
+
+/* ---------- 操作 ---------- */
+async function ack(id){await fetch("/api/ack",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id})});poll()}
+async function scrub(pool,action){
+  if(action==="start"&&!confirm(`对池 ${pool} 运行 scrub？（只读校验，可能耗时数小时至数天，可随时停止）`))return;
+  await fetch("/api/scrub",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pool,action})});setTimeout(poll,1000)}
+async function removeDisk(id){
+  if(!confirm("从监控中移除该盘？（告警会消除）"))return;
+  const disks=config.disks.filter(d=>d.id!==id);
+  config=await(await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({disks})})).json();poll()}
+window.ack=ack;window.scrub=scrub;window.removeDisk=removeDisk;
+
+/* ---------- 磁盘详情页 ---------- */
+document.getElementById("infoClose").onclick=()=>document.getElementById("ovInfo").classList.remove("open");
+function fmtNum(n){return n==null?"—":n}
+function fmtTs(ts){if(!ts)return"—";const d=new Date(ts*1000),p=n=>String(n).padStart(2,"0");
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`}
+// 常见 SMART 属性中文名（其余显示厂商英文名）
+const SMART_CN={1:"读错误率",2:"吞吐性能",3:"启动加速时间",4:"启停次数",5:"重映射扇区",7:"寻道错误率",
+  8:"寻道性能",9:"通电时间",10:"旋转重试",11:"校准重试",12:"通电次数",183:"下游链路错误",184:"端到端错误",
+  187:"报告不可纠错",188:"命令超时",189:"高飞写入",190:"气流温度",191:"G-Sense 错误",192:"断电磁头缩回",
+  193:"磁头加载/卸载次数",194:"温度",195:"硬件 ECC 恢复",196:"重映射事件",197:"当前待映射扇区",
+  198:"脱机不可读",199:"UDMA CRC 错误",200:"写错误率",240:"磁头飞行时间",241:"累计写入(LBA)",242:"累计读取(LBA)"};
+// 重要指标（只放有把握的换算）：返回 [[标签, 值], ...]，从 SMART 原始值换算
+function keyMetrics(x){
+  const byId={};(x.smart_attrs||[]).forEach(a=>{const n=parseInt(a.raw_str,10);if(!isNaN(n))byId[a.id]=n});
+  const H=byId[9], yr=H!=null?`（约 ${(H/8760).toFixed(1)} 年）`:"";
+  const cnt=(id,unit)=>byId[id]!=null?`${byId[id]} ${unit}`:null;
+  return [
+    ["通电时间", H!=null?`${H} 小时${yr}`:null],
+    ["通电次数", cnt(12,"次")],
+    ["启停次数", cnt(4,"次")],
+    ["磁头加载/卸载次数", cnt(193,"次")],
+    ["断电磁头缩回次数", cnt(192,"次")],
+    ["重映射扇区", cnt(5,"个")],
+    ["当前待映射扇区", cnt(197,"个")],
+    ["脱机不可读扇区", cnt(198,"个")],
+    ["报告不可纠错", cnt(187,"次")],
+    ["UDMA CRC 错误", cnt(199,"次")],
+  ].filter(t=>t[1]!=null);
+}
+// 渲染完整 SMART 属性表（纯原始值）；归一值≤阈值的行标红
+function attrRows(list){
+  if(!list||!list.length)return `<tr><td colspan="5" style="color:var(--muted)">暂无（等首次 SMART 采集）</td></tr>`;
+  return list.map(x=>{
+    const cn=SMART_CN[x.id];
+    const nm=(cn?esc(cn):esc(x.name||""))+` <span style="color:var(--muted)">#${x.id}</span>`;
+    const bad=(x.thresh&&x.value!=null&&x.value<=x.thresh);
+    return `<tr${bad?' class="r"':''}><td>${nm}</td><td>${x.value??"—"}</td><td>${x.worst??"—"}</td><td>${x.thresh??"—"}</td><td><b>${esc(x.raw_str??"—")}</b></td></tr>`;
+  }).join("");
+}
+function openInfo(id){
+  const x=((data&&data.disks)||[]).find(d=>d.id===id);if(!x)return;
+  const a=x.attrs||{};
+  document.getElementById("infoTitle").textContent=(x.dev?"/dev/"+x.dev:x.name)+"　磁盘详情";
+  const row=(k,v)=>`<tr><td style="color:var(--muted);padding:3px 14px 3px 0;white-space:nowrap;vertical-align:top">${k}</td><td><b>${v}</b></td></tr>`;
+  const cls=x.health_state==="crit"||x.health_state==="dropped"?"r":x.health_state==="warn"?"k":"g";
+  document.getElementById("infoBody").innerHTML=`
+  <h3>基础信息</h3>
+  <table><tbody>
+    ${row("设备", x.dev?"/dev/"+esc(x.dev):"未检测到")}
+    ${row("所属池", esc(x.in_pool||"未入池"))}
+    ${row("型号", esc(x.model||"—"))}
+    ${row("容量", esc(x.size||"—"))}
+    ${row("序列号", esc(x.serial||"—"))}
+    ${row("固件", esc(x.firmware||"—"))}
+    ${row("by-id", esc(x.id))}
+  </tbody></table>
+  <h3>关键状态</h3>
+  <table><tbody>
+    ${row("采集时间", fmtTs(x.smart_ts))}
+    ${row("健康判定", `<span class="${cls}">${esc(x.health_state)}</span> · ${esc(x.health_reason||"")}`)}
+    ${row("SMART 总体", x.smart_passed==null?"—":(x.smart_passed?'<span class="g">PASSED</span>':'<span class="r">FAILED</span>'))}
+    ${row("当前温度", x.temp_c!=null?x.temp_c+" ℃":"—")}
+    ${row("历史最高温度（盘SCT记录）", x.temp_max!=null?x.temp_max+" ℃":"—")}
+    ${row("最近一次自检", esc(a.selftest||"—"))}
+  </tbody></table>
+  ${(()=>{const km=keyMetrics(x);return km.length?`<h3>重要指标（换算）</h3><table><tbody>${km.map(t=>row(t[0],esc(t[1]))).join("")}</tbody></table>`:""})()}
+  <h3>全部 SMART 属性（原始值）</h3>
+  <table class="attrtbl"><thead><tr><th>属性</th><th>当前</th><th>最差</th><th>阈值</th><th>原始值</th></tr></thead>
+  <tbody>${attrRows(x.smart_attrs)}</tbody></table>`;
+  document.getElementById("ovInfo").classList.add("open");
+}
+window.openInfo=openInfo;
+
+/* ---------- 全屏 ---------- */
+function isFull(){return document.fullscreenElement!=null}
+function toggleFull(){if(isFull())document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})}
+document.getElementById("btnFull").onclick=toggleFull;
+document.addEventListener("fullscreenchange",()=>{document.getElementById("btnFull").textContent=isFull()?"⤡ 最小化":"⤢ 全屏"});
+
+/* ---------- 设置面板 ---------- */
+const ovSet=document.getElementById("ovSet");
+document.getElementById("btnSet").onclick=openSet;
+document.getElementById("setCancel").onclick=()=>ovSet.classList.remove("open");
+document.getElementById("testSound").onclick=()=>{ensureAudio();beep(2)};
+document.getElementById("setSave").onclick=saveSet;
+async function openSet(){
+  const all=(await(await fetch("/api/disks",{cache:"no-store"})).json()).disks;
+  const monitored=new Set(config.disks.map(d=>d.id));
+  // 也纳入配置里但当前不在场（缺失）的盘
+  const presentIds=new Set(all.map(d=>d.id));
+  const rows=[...all];
+  config.disks.forEach(d=>{if(!presentIds.has(d.id))rows.push({id:d.id,dev:null,model:"(缺失)",present:false})});
+  let h="";
+  for(const d of rows){
+    if(!d.id)continue;
+    h+=`<label class="disk-row"><input type="checkbox" data-id="${esc(d.id)}" ${monitored.has(d.id)?"checked":""}>`+
+       `<span class="id">${d.dev?"<b>/dev/"+esc(d.dev)+"</b> · ":""}${esc(d.model||"")} · ${esc(d.id)}${d.present?"":" · 缺失"}</span></label>`;
+  }
+  document.getElementById("diskList").innerHTML=h;
+  document.getElementById("pollI").value=config.poll_interval;
+  document.getElementById("warnC").value=config.warn_c;
+  document.getElementById("critC").value=config.crit_c;
+  document.getElementById("scrubDays").value=config.scrub_reminder_days;
+  document.getElementById("soundEn").checked=!!config.sound_enabled;
+  document.getElementById("healthAl").checked=!!config.health_alarm;
+  document.getElementById("alarmI").value=config.alarm_interval_s;
+  document.getElementById("alarmB").value=config.alarm_beeps;
+  ovSet.classList.add("open");
+}
+async function saveSet(){
+  // 只勾选要监控的盘（不再改名，名字用不到了）
+  const disks=[];
+  document.querySelectorAll('#diskList input[type=checkbox]').forEach(cb=>{
+    if(cb.checked)disks.push({id:cb.getAttribute("data-id")});
+  });
+  const payload={disks,
+    poll_interval:+document.getElementById("pollI").value,
+    warn_c:+document.getElementById("warnC").value,
+    crit_c:+document.getElementById("critC").value,
+    scrub_reminder_days:+document.getElementById("scrubDays").value,
+    sound_enabled:document.getElementById("soundEn").checked,
+    health_alarm:document.getElementById("healthAl").checked,
+    alarm_interval_s:+document.getElementById("alarmI").value,
+    alarm_beeps:+document.getElementById("alarmB").value};
+  config=await(await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})).json();
+  ovSet.classList.remove("open");poll();
+}
+
+/* ---------- 说明页（与后端规则同源，阈值回填） ---------- */
+document.getElementById("btnHelp").onclick=()=>{document.getElementById("helpBody").innerHTML=helpHtml();document.getElementById("ovHelp").classList.add("open")};
+document.getElementById("helpClose").onclick=()=>document.getElementById("ovHelp").classList.remove("open");
+function helpHtml(){
+  const c=config;
+  return `<dl>
+  <dt>① 每隔多久监控什么</dt><dd><ul>
+    <li>温度：每 <b>${c.poll_interval}s</b> 刷新一次（内核 hwmon，不唤醒盘）。</li>
+    <li>SMART 属性/自检日志：每 <b>30 分钟</b>读一次（唯一会碰盘的读，很轻）。</li>
+    <li>ZFS 池状态：平时每 ~30s，scrub 进行中每 ~5s（内核查询，不碰盘片）。</li>
+    <li>开机短自检：每次开机对每块监控盘各跑一次 SMART 短自检（~1-2 分钟，不影响使用）。</li>
+    <li>历史：温度每 60s 降采样存 48h；健康按变化+每日心跳存趋势。</li>
+  </ul></dd>
+  <dt>② 什么情况<span class="k">变黄（warn / 注意）</span></dt><dd>看“增长”不看“非零”，避免稳定老盘长期常黄：<ul>
+    <li>任一磨损指标（<b>重映射 / 报告不可纠错 / CRC</b>）较基线<b>增长</b>。</li>
+    <li>距上次 scrub 超过 <b>${c.scrub_reminder_days}</b> 天（池头提示“建议运行”，不发声）。</li>
+    <li>非零但<b>稳定</b>的重映射（如某盘 2096）只淡色标注、<b>不</b>变黄。</li>
+  </ul></dd>
+  <dt>③ 什么情况<span class="r">变红（crit / 警告）+ 发声</span></dt><dd>立即危险信号，无条件触发：<ul>
+    <li>温度 ≥ <b>${c.crit_c}℃</b>（偏热黄阈值 ${c.warn_c}℃）。</li>
+    <li><b>待映射扇区 &gt; 0</b> 或 <b>脱机不可读 &gt; 0</b>。</li>
+    <li>最近一次 SMART 自检 <b>读失败</b>。</li>
+    <li>SMART 总体 FAILED，或任一归一值 ≤ 厂商阈值。</li>
+    <li>所在 ZFS 池 <b>读/写/校验错 &gt; 0</b>，或池状态 <b>非 ONLINE</b>（降级）。</li>
+    <li><b>监控盘突然掉线</b>（曾在场却消失，连续 2 次探测缺失才判，防 spin-down 误报）。</li>
+  </ul></dd>
+  <dt>④ 告警怎么<span class="g">消除</span></dt><dd><ul>
+    <li>温度：降回阈值以下自动消。</li>
+    <li>健康 warn/crit：点卡片上“<b>确认/静音</b>”→ 基线归零、消声（红/黄仍显示，只是不再响）。</li>
+    <li>掉线：点“<b>已换盘→移除</b>”从监控移除（换盘忘了先取消勾选也能事后一键清），或“静音”。</li>
+    <li>池：恢复 ONLINE / 错误清零后自动消。</li>
+  </ul></dd>
+  <dt>⑤ 怎么会<span class="r">再次触发</span></dt><dd><ul>
+    <li>确认后，指标<b>再进一步增长</b>（如待映射从 48 涨到 60）→ 重新报警。</li>
+    <li>再次超温、再次掉线、池再次降级 → 重新报警。</li>
+  </ul></dd>
+  <dt>安全说明</dt><dd>本工具只读 SMART/ZFS，只做<b>非破坏</b>操作（短自检、scrub 只读校验），绝不长自检/badblocks/写盘。绿色不等于绝对无问题（SMART 有盲区），全盘确定性靠 scrub。</dd>
+  </dl>`;
+}
+
+/* ---------- 趋势图 ---------- */
+let trendTab="temp",histCache=null;
+document.getElementById("btnTrend").onclick=async()=>{document.getElementById("ovTrend").classList.add("open");histCache=await(await fetch("/api/history",{cache:"no-store"})).json();drawTrend()};
+document.getElementById("trendClose").onclick=()=>document.getElementById("ovTrend").classList.remove("open");
+document.querySelectorAll("#ovTrend .tab").forEach(t=>t.onclick=()=>{document.querySelectorAll("#ovTrend .tab").forEach(x=>x.classList.remove("active"));t.classList.add("active");trendTab=t.getAttribute("data-t");drawTrend()});
+// 趋势图里盘的标签：优先用 sdX，缺失则用 by-id 尾段
+function nameOf(id){const x=((data&&data.disks)||[]).find(d=>d.id===id);return x&&x.dev?x.dev:id.slice(-8)}
+const SVGNS="http://www.w3.org/2000/svg";
+function drawTrend(){
+  const wrap=document.getElementById("chartWrap"),leg=document.getElementById("chartLegend");
+  if(!histCache){wrap.innerHTML="<p style='color:var(--muted)'>加载中…</p>";return}
+  const W=800,H=340,PL=44,PR=16,PT=14,PB=28;
+  let series={},pts=histCache.temps,ids=config.disks.map(d=>d.id);
+  const unit=trendTab==="temp"?"℃":"";
+  if(trendTab==="temp"){
+    if(!pts.length){wrap.innerHTML="<p style='color:var(--muted)'>暂无温度历史（刚启动，稍后再看）。</p>";leg.innerHTML="";return}
+    ids.forEach(id=>series[id]=pts.map(e=>[e.ts,(e.t||{})[id]]).filter(p=>p[1]!=null));
+  }else{
+    const hs=histCache.health;if(!hs.length){wrap.innerHTML="<p style='color:var(--muted)'>暂无健康历史。</p>";leg.innerHTML="";return}
+    // 按盘（非按池）：每块盘一条 = 待映射+重映射 随时间（阶梯）
+    ids.forEach(id=>series[id]=hs.filter(e=>e.id===id).map(e=>[e.ts,(e.pending||0)+(e.realloc||0)]));
+  }
+  const all=[].concat(...Object.values(series));
+  if(!all.length){wrap.innerHTML="<p style='color:var(--muted)'>暂无数据。</p>";leg.innerHTML="";return}
+  const xs=all.map(p=>p[0]),ys=all.map(p=>p[1]);
+  let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  if(trendTab==="temp"){y0=Math.min(y0,20);y1=Math.max(y1,50)} else {y0=0;y1=Math.max(y1,5)}
+  if(x1<=x0)x1=x0+1;if(y1<=y0)y1=y0+1;
+  const sx=t=>PL+(t-x0)/(x1-x0)*(W-PL-PR),sy=v=>PT+(1-(v-y0)/(y1-y0))*(H-PT-PB);
+  const fmtT=t=>{const d=new Date(t*1000),p=n=>String(n).padStart(2,"0");return p(d.getHours())+":"+p(d.getMinutes())};
+  let svg=`<svg id="chtSvg" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`;
+  for(let i=0;i<=4;i++){const v=y0+(y1-y0)*i/4,y=sy(v);
+    svg+=`<line x1="${PL}" y1="${y}" x2="${W-PR}" y2="${y}" stroke="#232c40"/>`;
+    svg+=`<text x="${PL-6}" y="${y+4}" fill="#7c88a1" font-size="11" text-anchor="end">${trendTab==="temp"?Math.round(v)+"°":Math.round(v)}</text>`}
+  svg+=`<text x="${PL}" y="${H-8}" fill="#7c88a1" font-size="11">${fmtT(x0)}</text>`;
+  svg+=`<text x="${W-PR}" y="${H-8}" fill="#7c88a1" font-size="11" text-anchor="end">${fmtT(x1)}</text>`;
+  ids.forEach((id,i)=>{const s=series[id];if(!s||!s.length)return;const col=CHART_COLORS[i%CHART_COLORS.length];
+    let dstr="";s.forEach((p,j)=>{const X=sx(p[0]),Y=sy(p[1]);
+      if(trendTab==="health"&&j>0){dstr+=`L${X.toFixed(1)},${sy(s[j-1][1]).toFixed(1)} `}
+      dstr+=(j===0?"M":"L")+X.toFixed(1)+","+Y.toFixed(1)+" "});
+    svg+=`<path d="${dstr}" fill="none" stroke="${col}" stroke-width="2"/>`;
+    const last=s[s.length-1];svg+=`<text x="${sx(last[0])-2}" y="${sy(last[1])-5}" fill="${col}" font-size="11" text-anchor="end">${esc(nameOf(id))}</text>`;
+  });
+  // 游标层（初始隐藏）
+  svg+=`<g id="chtCross" style="display:none"><line id="chtVL" y1="${PT}" y2="${H-PB}" stroke="#7c88a1" stroke-dasharray="3 3"/></g>`;
+  svg+=`</svg>`;
+  wrap.innerHTML=`<div style="position:relative">${svg}<div class="cht-tip" id="chtTip"></div></div>`;
+  leg.innerHTML=ids.map((id,i)=>`<span><i style="background:${CHART_COLORS[i%CHART_COLORS.length]}"></i>${esc(nameOf(id))}</span>`).join("");
+  // 游标交互
+  const el=document.getElementById("chtSvg"),cross=document.getElementById("chtCross"),vl=document.getElementById("chtVL"),tip=document.getElementById("chtTip");
+  const cont=el.parentElement;
+  el.addEventListener("mousemove",e=>{
+    const r=el.getBoundingClientRect();const vx=(e.clientX-r.left)/r.width*W;
+    if(vx<PL||vx>W-PR){cross.style.display="none";tip.style.display="none";return}
+    const t=x0+(vx-PL)/(W-PL-PR)*(x1-x0);
+    // 清旧点
+    [...cross.querySelectorAll("circle")].forEach(c=>c.remove());
+    vl.setAttribute("x1",vx);vl.setAttribute("x2",vx);
+    let rows=[];
+    ids.forEach((id,i)=>{const s=series[id];if(!s||!s.length)return;
+      let best=s[0];for(const p of s){if(Math.abs(p[0]-t)<Math.abs(best[0]-t))best=p}
+      const col=CHART_COLORS[i%CHART_COLORS.length];
+      const c=document.createElementNS(SVGNS,"circle");c.setAttribute("cx",sx(best[0]));c.setAttribute("cy",sy(best[1]));c.setAttribute("r",3.5);c.setAttribute("fill",col);cross.appendChild(c);
+      rows.push(`<span style="color:${col}">■</span> ${esc(nameOf(id))}: <b>${best[1]}${unit}</b>`);
+    });
+    cross.style.display="";
+    tip.innerHTML=`<b>${fmtT(t)}</b><br>${rows.join("<br>")}`;
+    tip.style.display="block";
+    // 定位 tooltip（相对容器像素）
+    const cr=cont.getBoundingClientRect();let lx=e.clientX-cr.left+12,ly=e.clientY-cr.top+12;
+    if(lx+160>cr.width)lx=e.clientX-cr.left-160;
+    tip.style.left=lx+"px";tip.style.top=ly+"px";
+  });
+  el.addEventListener("mouseleave",()=>{cross.style.display="none";tip.style.display="none"});
+}
+
+/* ---------- 启动 ---------- */
+async function boot(){
+  config=(window.__BOOT__&&window.__BOOT__.config)?window.__BOOT__.config:await(await fetch("/api/config",{cache:"no-store"})).json();
+  if(window.__BOOT__&&window.__BOOT__.temps){lastGood=Date.now();render(window.__BOOT__.temps);updateFresh()}
+  else await poll();
+  // 自测：#help/#trend/#set 直接打开对应弹层
+  const h=location.hash;
+  if(h==="#help")document.getElementById("btnHelp").click();
+  else if(h==="#trend")document.getElementById("btnTrend").click();
+  else if(h==="#set")document.getElementById("btnSet").click();
+  else if(h==="#info"){const f=((data&&data.disks)||[])[0];if(f)openInfo(f.id)}
+  else{try{document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}}
+  setInterval(poll,(config.poll_interval||5)*1000);
+}
+boot();
+</script>
+</body>
+</html>

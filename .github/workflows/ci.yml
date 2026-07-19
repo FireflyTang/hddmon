@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Python 语法检查
+        run: python3 -m py_compile server.py
+
+      - name: 导入冒烟测试（无需 root）
+        run: |
+          python3 - <<'PY'
+          import server
+          # 关键函数存在且可调用
+          for fn in ("compute_health", "parse_smart", "collect_pools",
+                     "enumerate_disks", "discover_default_disks", "read_temp"):
+              assert callable(getattr(server, fn)), fn
+          # 健康判定的纯逻辑可在无盘环境下验证
+          smart = {"passed": True, "attrs": {}, "selftest_read_failure": False}
+          assert server.compute_health("x", True, False, smart, None, False, False, {})[0] == "ok"
+          assert server.compute_health("x", True, True,  smart, None, False, False, {})[0] == "dropped"
+          crit = dict(smart, attrs={197: {"value": 100, "worst": 100, "thresh": 0, "raw": 5}})
+          assert server.compute_health("x", True, False, crit, None, False, False, {})[0] == "crit"
+          print("smoke ok")
+          PY
+
+      - name: Shell 语法检查
+        run: |
+          bash -n install.sh
+          bash -n kiosk.sh
+
+      - name: shellcheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -S warning install.sh kiosk.sh
+
+      - name: 前端基本完整性
+        run: |
+          python3 - <<'PY'
+          html = open("static/index.html", encoding="utf-8").read()
+          assert html.count("<script") == html.count("</script>"), "script 标签不配对"
+          for need in ("/*__INITIAL__*/", 'id="main"', 'id="ovSet"', 'id="ovHelp"',
+                       'id="ovTrend"', 'id="ovInfo"', "function render", "function boot"):
+              assert need in html, need
+          print("frontend ok")
+          PY

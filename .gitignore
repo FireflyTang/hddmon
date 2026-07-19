@@ -1,0 +1,18 @@
+# 运行时数据（本机专属，含磁盘序列号等，切勿提交）
+config.json
+state.json
+*.jsonl
+*.log
+
+# Firefox profile（体积大且是本机数据）
+ff-profile/
+ff-profile-shot/
+
+# 截图/临时产物
+*.png
+*.tmp
+.tmp_*
+
+# Python
+__pycache__/
+*.py[cod]

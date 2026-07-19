@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=hddmon dashboard
+Comment=开机在本机屏幕上全屏打开 hddmon 仪表盘
+Exec=/bin/bash __INSTALL_DIR__/kiosk.sh
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=4
+Terminal=false
