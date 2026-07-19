@@ -1,5 +1,10 @@
 # hddmon
 
+[![CI](https://github.com/FireflyTang/hddmon/actions/workflows/ci.yml/badge.svg)](https://github.com/FireflyTang/hddmon/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+**中文** · [English](README.en.md)
+
 给家用 NAS / 服务器用的**硬盘温度 + 健康监控面板**，专为接在机器上的**小尺寸触控屏**（如 1024×600 HDMI 屏）设计，同时也能从局域网/内网远程打开。
 
 后端只用 **Python 3 标准库**（无第三方依赖），前端是**单个 HTML 文件**（无构建、无框架）。整个组件就 3 个源文件。
