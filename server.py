@@ -367,6 +367,8 @@ def snap_worse(cur, base):
 
 _SCRUB_DONE_RE = re.compile(
     r"scrub repaired \S+ in (?P<dur>[\dA-Za-z: ]+?) with (?P<err>\d+) errors on (?P<date>.+)")
+_RESILVER_DONE_RE = re.compile(
+    r"resilvered \S+ in (?P<dur>[\dA-Za-z: ]+?) with (?P<err>\d+) errors on (?P<date>.+)")
 _SCRUB_PROG_RE = re.compile(r"(?P<pct>[\d.]+)% done")
 _SCRUB_TOGO_RE = re.compile(r"(\d[\dA-Za-z: ]*) to go")
 
@@ -386,31 +388,45 @@ def list_pools():
 
 
 def pool_status(name):
-    """解析 zpool status <name>：成员(by-id)+读写校验错、池状态、scrub 信息。"""
+    """解析 zpool status <name>：成员(by-id)+读写校验错、池状态、扫描(scrub/resilver)信息。
+
+    注意：zpool status 只显示**最近一次**扫描操作。若刚做过 resilver，
+    上一次 scrub 的完成信息就看不到了，此时 last_kind 会是 "resilver"。
+    """
     out = run_cmd(["zpool", "status", name], ZPOOL_TIMEOUT)
     if not out:
         return None
     members = {}
-    scrub = {"in_progress": False, "percent": None, "togo": None,
-             "last_date": None, "last_dur": None, "last_errors": None, "days_since": None}
+    scan = {"op": None,              # 进行中的操作："scrub" / "resilver" / None
+            "in_progress": False, "percent": None, "togo": None,
+            "last_kind": None,       # 最近一次完成的是 scrub 还是 resilver
+            "last_date": None, "last_dur": None, "last_errors": None, "days_since": None}
     in_config = False
     for line in out.splitlines():
         s = line.strip()
         if s.startswith("scan:"):
-            m = _SCRUB_DONE_RE.search(s)
-            if "in progress" in s:
-                scrub["in_progress"] = True
-            if m:
-                scrub["last_dur"] = m.group("dur").strip()
-                scrub["last_errors"] = int(m.group("err"))
-                scrub["last_date"] = m.group("date").strip()
-        elif scrub["in_progress"]:
+            if "resilver in progress" in s:
+                scan["op"], scan["in_progress"] = "resilver", True
+            elif "scrub in progress" in s:
+                scan["op"], scan["in_progress"] = "scrub", True
+            else:
+                m = _SCRUB_DONE_RE.search(s)
+                kind = "scrub"
+                if not m:
+                    m = _RESILVER_DONE_RE.search(s)
+                    kind = "resilver"
+                if m:
+                    scan["last_kind"] = kind
+                    scan["last_dur"] = m.group("dur").strip()
+                    scan["last_errors"] = int(m.group("err"))
+                    scan["last_date"] = m.group("date").strip()
+        elif scan["in_progress"] and not in_config:
             pm = _SCRUB_PROG_RE.search(s)
             if pm:
-                scrub["percent"] = float(pm.group(1))
+                scan["percent"] = float(pm.group(1))
             tm = _SCRUB_TOGO_RE.search(s)
             if tm:
-                scrub["togo"] = tm.group(1).strip()
+                scan["togo"] = tm.group(1).strip()
         if s.startswith("config:"):
             in_config = True
             continue
@@ -421,14 +437,13 @@ def pool_status(name):
             if len(parts) >= 5:
                 members[parts[0]] = {"state": parts[1],
                                      "read": parts[2], "write": parts[3], "cksum": parts[4]}
-    # 距上次 scrub 天数
-    if scrub["last_date"]:
+    if scan["last_date"]:
         try:
-            dt = datetime.strptime(scrub["last_date"], "%a %b %d %H:%M:%S %Y")
-            scrub["days_since"] = max(0, (datetime.now() - dt).days)
+            dt = datetime.strptime(scan["last_date"], "%a %b %d %H:%M:%S %Y")
+            scan["days_since"] = max(0, (datetime.now() - dt).days)
         except ValueError:
             pass
-    return {"members": members, "scrub": scrub}
+    return {"members": members, "scan": scan}
 
 
 def collect_pools(scrub_active_hint=False):
@@ -436,13 +451,13 @@ def collect_pools(scrub_active_hint=False):
     for p in list_pools():
         st = pool_status(p["name"])
         members = st["members"] if st else {}
-        scrub = st["scrub"] if st else {}
+        scan = st["scan"] if st else {}
         # 池级错误：任一成员 READ/WRITE/CKSUM 非 0，或池 health 非 ONLINE
         degraded = p.get("health", "ONLINE") != "ONLINE"
         pools.append({
             "name": p["name"], "size": p["size"], "alloc": p["alloc"],
             "cap": p["cap"], "health": p["health"], "degraded": degraded,
-            "members": members, "scrub": scrub,
+            "members": members, "scan": scan,
         })
     return pools
 
@@ -595,7 +610,7 @@ def collector():
             smart_refreshed = True
 
         # zpool：进行中更勤
-        scrub_active = any(p.get("scrub", {}).get("in_progress") for p in pools)
+        scrub_active = any(p.get("scan", {}).get("in_progress") for p in pools)
         zint = ZPOOL_SCRUB_INTERVAL if scrub_active else ZPOOL_INTERVAL
         if t - last_zpool >= zint or last_zpool == 0:
             pools = collect_pools()
@@ -674,8 +689,11 @@ def collector():
         # scrub 提醒（池级 warn，仅提示）
         reminder_days = cfg.get("scrub_reminder_days", 35)
         for p in pools:
-            ds = p.get("scrub", {}).get("days_since")
-            p["scrub_overdue"] = (ds is not None and ds > reminder_days)
+            sc = p.get("scan", {})
+            # 只有"最近一次扫描确实是 scrub"时才谈超期；刚 resilver 过则无从判断
+            ds = sc.get("days_since") if sc.get("last_kind") == "scrub" else None
+            p["scrub_overdue"] = (ds is not None and ds > reminder_days
+                                  and not sc.get("in_progress"))
 
         with _cache_lock:
             CACHE["disks"] = disks

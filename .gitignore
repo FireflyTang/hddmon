@@ -8,8 +8,9 @@ state.json
 ff-profile/
 ff-profile-shot/
 
-# 截图/临时产物
+# 截图/临时产物（README 用的 docs/ 截图除外）
 *.png
+!docs/*.png
 *.tmp
 .tmp_*
 

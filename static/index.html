@@ -27,6 +27,8 @@
   @keyframes blink{50%{opacity:.3}}
   .tbtn{background:none;border:1px solid var(--border);color:var(--muted);font-size:16px;height:46px;padding:0 18px;border-radius:10px;cursor:pointer}
   .tbtn:hover,.tbtn:active{color:var(--text);border-color:var(--muted)}
+  .tbtn:disabled{opacity:.5;cursor:not-allowed}
+  .tbtn:disabled:hover{color:var(--muted);border-color:var(--border)}
   /* 掉线/降级横幅 */
   .banner{flex:0 0 auto;display:none;background:var(--crit);color:#fff;font-weight:700;font-size:16px;padding:8px 16px;text-align:center;animation:blink 1.2s infinite}
   .banner.show{display:block}
@@ -191,6 +193,28 @@ function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;","
 // 读、写各自带单位，不共用
 function fmtRate(r){return r?`读 ${r.r} MB/s · 写 ${r.w} MB/s`:""}
 
+/* ---------- 池的扫描状态（区分 scrub 校验 与 resilver 重建） ---------- */
+// zpool 的两种扫描是不同操作：scrub 是只读校验，resilver 是镜像重建。
+// 二者都显示为"进行中"，但 resilver 期间不能发起/停止 scrub。
+function poolScanText(sc){
+  if(sc.in_progress){
+    const op=sc.op==="resilver"?"resilver 重建":"scrub 校验";
+    return `${op}进行中 ${sc.percent!=null?sc.percent+"%":""}${sc.togo?" · 剩"+cnDur(sc.togo):""}`;
+  }
+  if(sc.days_since!=null){
+    return sc.last_kind==="resilver"
+      ? `上次 resilver 距今 ${sc.days_since} 天`
+      : `上次 scrub 距今 ${sc.days_since} 天`;
+  }
+  return "从未 scrub";
+}
+function poolScanButton(name,sc){
+  if(sc.in_progress&&sc.op==="resilver")
+    return `<button class="tbtn sbtn" disabled title="镜像重建完成前无法 scrub">重建中…</button>`;
+  const act=sc.in_progress?"stop":"start";
+  return `<button class="tbtn sbtn" onclick="scrub('${esc(name)}','${act}')">${sc.in_progress?"停止 scrub":"运行 scrub"}</button>`;
+}
+
 /* ---------- 卡片小工具（拆出来便于维护） ---------- */
 // 卡片整体状态色：dropped→红、缺失/不在场→灰，否则取温度与健康的较严重者
 function cardStateOf(disk){
@@ -249,14 +273,11 @@ function render(d){
     html+=`<div class="group${deg?' deg':''}">`;
     // 组头
     if(isPool){
-      const sc=p.scrub||{};let scT;
-      if(sc.in_progress)scT=`scrub 进行中 ${sc.percent!=null?sc.percent+"%":""}${sc.togo?" · 剩"+cnDur(sc.togo):""}`;
-      else if(sc.days_since!=null)scT=`上次 scrub 距今 ${sc.days_since} 天`;
-      else scT="从未 scrub";
+      const sc=p.scan||{};
       html+=`<div class="ghead"><span class="pname">▸ 池 ${esc(p.name)}</span>`+
         `<span class="use">${esc(p.alloc||"?")}/${esc(p.size||"?")} (${esc(p.cap||"")})</span>`+
-        `<span class="scrub${p.scrub_overdue?' over':''}">${esc(scT)}${p.scrub_overdue?" · 建议运行":""}</span>`+
-        `<button class="tbtn sbtn" onclick="scrub('${esc(p.name)}','${sc.in_progress?'stop':'start'}')">${sc.in_progress?"停止 scrub":"运行 scrub"}</button></div>`;
+        `<span class="scrub${p.scrub_overdue?' over':''}">${esc(poolScanText(sc))}${p.scrub_overdue?" · 建议运行":""}</span>`+
+        poolScanButton(p.name,sc)+`</div>`;
     }else{
       html+=`<div class="ghead"><span class="pname">▸ 未入池</span></div>`;
     }
